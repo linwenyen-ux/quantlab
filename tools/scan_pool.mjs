@@ -98,7 +98,45 @@ export { fm, rawBars, E, MKT, YEARS, LIMIT, ITERS, MAXY, CACHE, OUT };
 
 /* ---------- 一檔股票：抓一次 5 年，切成各期間 ---------- */
 const { gMakeCtx, gStockScore, gSpec, gGrade, runAll, mcRun, mcVerdict,
-        applyAdjTW, fetchExtras, fetchAdjEvents, mean } = E;
+        applyAdjTW, fetchAdjEvents, mean } = E;
+
+/* 法人／融資／月營收一定要自己抓，不能用引擎內建的 fetchExtras：
+   那一支在沙箱裡拿不到 token（FM_TOKEN 存在 localStorage），會走匿名的 300 次/小時，
+   額度一滿就 catch 住回傳空陣列——靜悄悄的，掃完才發現整池少了 4 支策略沒出手。
+   自己抓就會走 fm()：帶 token、寫磁碟快取、402 會等。 */
+const EX_DS = { inst: 'TaiwanStockInstitutionalInvestorsBuySell',
+                rev: 'TaiwanStockMonthRevenue',
+                mar: 'TaiwanStockMarginPurchaseShortSale' };
+async function rawExtras(sym) {
+  const [a, b] = range(MAXY);
+  const out = {};
+  for (const [k, ds] of Object.entries(EX_DS)) {
+    const j = await fm({ dataset: ds, data_id: sym, start_date: a, end_date: b }, 'ex');
+    out[k] = (j.status === 200 && j.data) ? j.data : [];
+  }
+  return out;
+}
+/* 和頁面 fetchExtras 的輸出形狀一字不差；d0 是這個期間的起日（頁面是用 start_date 限制的，
+   這裡抓 5 年一次再切，結果相同但 API 省 4 倍） */
+function buildEx(raw, d0) {
+  const instMap = {}, marMap = {};
+  raw.inst.filter(r => r.date >= d0).forEach(r => {
+    const d = r.date.replace(/-/g, '');
+    instMap[d] = (instMap[d] || 0) + ((+r.buy || 0) - (+r.sell || 0));
+  });
+  raw.mar.filter(r => r.date >= d0).forEach(r => {
+    marMap[r.date.replace(/-/g, '')] = +r.MarginPurchaseTodayBalance || 0;
+  });
+  const revList = raw.rev.filter(r => r.date >= d0).map(r => {
+    const [y, m] = r.date.split('-').map(Number);
+    return { know: `${y}${String(m).padStart(2, '0')}10`, rev: +r.revenue || 0,
+      ym: `${r.revenue_year}/${String(r.revenue_month).padStart(2, '0')}` };
+  }).filter(x => x.rev > 0).sort((x, y) => x.know < y.know ? -1 : 1);
+  return { inst: instMap, margin: marMap, rev: revList,
+    hasInst: Object.keys(instMap).length > 0,
+    hasMargin: Object.keys(marMap).length > 0,
+    hasRev: revList.length > 0 };
+}
 
 async function rawAdj(sym) {
   if (MKT !== 'TW') return [];
@@ -132,18 +170,16 @@ async function scanOne(sym, bench5) {
   if (!bars5raw || bars5raw.length < 60) return null;
   const divs = await rawAdj(sym);
   const bars5 = MKT === 'TW' && divs.length ? applyAdjTW(bars5raw, divs).bars : bars5raw;
-  let exRaw = null;
-  if (MKT === 'TW') {
-    try { exRaw = await fetchExtras(sym, MAXY); } catch (e) { exRaw = null; }
-  }
+  const exAll = MKT === 'TW' ? await rawExtras(sym) : null;
   const out = {};
   for (const y of YEARS) {
     /* 期間要用「日期」切，不能用根數。頁面 rangeOf(y) 是往回推 y*365.25+10 天，
        用 y*252+10 根切會多出一個月左右（2330 近 2 年：根數切 514 根從 2024-11-12 起，
        日期切 493 根從 2024-12-11 起），排行的數字就和使用者按下求籤算的對不起來。 */
-    const d0y = range(y)[0].replace(/-/g, '');
+    const d0s = range(y)[0], d0y = d0s.replace(/-/g, '');
     const bars = bars5.filter(r => r[0] >= d0y);
     if (bars.length < 60) { out[y] = null; continue; }
+    const exRaw = exAll ? buildEx(exAll, d0s) : null;
     const d0 = bars[0][0];
     const bench = bench5 ? bench5.filter(r => r[0] >= d0) : null;
     let ctx;
