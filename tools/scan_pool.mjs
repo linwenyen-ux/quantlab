@@ -138,8 +138,11 @@ async function scanOne(sym, bench5) {
   }
   const out = {};
   for (const y of YEARS) {
-    const need = Math.round(y * 252) + 10;
-    const bars = bars5.slice(Math.max(0, bars5.length - need));
+    /* 期間要用「日期」切，不能用根數。頁面 rangeOf(y) 是往回推 y*365.25+10 天，
+       用 y*252+10 根切會多出一個月左右（2330 近 2 年：根數切 514 根從 2024-11-12 起，
+       日期切 493 根從 2024-12-11 起），排行的數字就和使用者按下求籤算的對不起來。 */
+    const d0y = range(y)[0].replace(/-/g, '');
+    const bars = bars5.filter(r => r[0] >= d0y);
     if (bars.length < 60) { out[y] = null; continue; }
     const d0 = bars[0][0];
     const bench = bench5 ? bench5.filter(r => r[0] >= d0) : null;
