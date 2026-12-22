@@ -1,0 +1,210 @@
+/* 全池掃描：為「搖股票」產生各期間的排行資料。
+   設計重點
+     · 每檔只抓一次 5 年資料，1/2/3 年用切片算 —— 期間變 4 倍但 API 不變
+     · 原始回應寫磁碟快取，重跑不重抓
+     · 每檔寫一次進度檔，中斷可續跑
+     · 402（額度用完）指數退避等待，不放棄
+   產出 game/rank_<市場>_<年>y.js
+*/
+import { loadEngine } from './engine.mjs';
+import { readFileSync, writeFileSync, existsSync, mkdirSync } from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+const HERE = path.dirname(fileURLToPath(import.meta.url));
+const CACHE = path.join(HERE, '.cache');
+const OUT = path.join(HERE, '..', 'game');
+mkdirSync(CACHE, { recursive: true });
+
+const arg = (k, d) => { const i = process.argv.indexOf('--' + k); return i > 0 ? process.argv[i + 1] : d; };
+const MKT = (arg('market', 'TW')).toUpperCase();
+const YEARS = (arg('years', '1,2,3,5')).split(',').map(Number);
+const LIMIT = +arg('limit', 0);
+const ITERS = +arg('iters', 5000);
+const MAXY = Math.max(...YEARS);
+
+/* FinMind token：放在 tools/.token（純文字一行），不經過對話 */
+let TOKEN = '';
+try { TOKEN = readFileSync(path.join(HERE, '.token'), 'utf8').trim(); } catch (e) { }
+
+const E = loadEngine();
+const { CFG, MARKETS, STRATS, isNA } = E;
+const MKDEF = MARKETS[MKT];
+E.MK = MKDEF;                                  // 引擎內部用 MK 判斷市場
+Object.assign(globalThis, { MK: MKDEF });
+
+const sleep = ms => new Promise(r => setTimeout(r, ms));
+const ymd = d => d.toISOString().slice(0, 10);
+const API = 'https://api.finmindtrade.com/api/v4/data';
+
+let calls = 0, cacheHits = 0;
+async function fm(params, tag) {
+  const key = tag + '_' + Object.values(params).join('_').replace(/[^\w.-]/g, '');
+  const f = path.join(CACHE, key + '.json');
+  if (existsSync(f)) { cacheHits++; return JSON.parse(readFileSync(f, 'utf8')); }
+  const qs = new URLSearchParams(params);
+  if (TOKEN) qs.set('token', TOKEN);
+  for (let a = 0; a < 40; a++) {
+    try {
+      const r = await fetch(API + '?' + qs);
+      if (r.status === 402) {                  // 額度用完：等到下一個小時窗
+        const wait = Math.min(600, 60 * (a + 1));
+        process.stderr.write(`\n  [額度用完] 等 ${wait}s 後重試…\n`);
+        await sleep(wait * 1000); continue;
+      }
+      if (!r.ok) throw new Error('HTTP ' + r.status);
+      const j = await r.json();
+      calls++;
+      writeFileSync(f, JSON.stringify(j));
+      await sleep(250);                        // 自我節流，避免瞬間打爆
+      return j;
+    } catch (e) {
+      if (a >= 5) throw e;
+      await sleep(1000 * Math.pow(2, a));
+    }
+  }
+  throw new Error('重試上限');
+}
+
+const range = yrs => {
+  const e = new Date(), s = new Date();
+  s.setDate(s.getDate() - Math.round(yrs * 365.25) - 10);
+  return [ymd(s), ymd(e)];
+};
+
+async function rawBars(sym) {
+  const [s, e] = range(MAXY);
+  const j = await fm({ dataset: MKDEF.ds, data_id: sym, start_date: s, end_date: e }, 'px');
+  const d = j.data || [];
+  if (MKT === 'TW') return d.map(r => [r.date.replace(/-/g, ''), +r.open, +r.max, +r.min, +r.close, +r.Trading_Volume]);
+  return d.map(r => [r.date.replace(/-/g, ''), +r.open, +r.max, +r.min, +r.close, +r.Trading_Volume]);
+}
+
+console.log(`市場 ${MKT}｜期間 ${YEARS.join('/')} 年｜隨機檢定 ${ITERS} 次｜token ${TOKEN ? '有' : '無'}`);
+export { fm, rawBars, E, MKT, YEARS, LIMIT, ITERS, MAXY, CACHE, OUT };
+
+/* ---------- 一檔股票：抓一次 5 年，切成各期間 ---------- */
+const { gMakeCtx, gStockScore, gSpec, gGrade, runAll, mcRun, mcVerdict,
+        applyAdjTW, fetchExtras, fetchAdjEvents, mean } = E;
+
+async function rawAdj(sym) {
+  if (MKT !== 'TW') return [];
+  const [s, e] = range(MAXY);
+  const out = [];
+  for (const ds of ['TaiwanStockDividendResult', 'TaiwanStockSplitPrice']) {
+    const j = await fm({ dataset: ds, data_id: sym, start_date: s, end_date: e }, 'adj');
+    (j.data || []).forEach(r => {
+      const b = +(r.before_price ?? r.before_price_), a = +(r.after_price ?? r.after_price_);
+      if (b > 0 && a > 0) out.push({ d: String(r.date).replace(/-/g, ''), f: a / b });
+    });
+  }
+  return out.sort((x, y) => (x.d < y.d ? -1 : 1));
+}
+
+/* 合併勝率：把該檔全部策略的「已結算」交易併成一池 */
+function mergedStats(R) {
+  let wins = 0, n = 0, sum = 0;
+  R.rows.forEach(r => {
+    if (!r.trades) return;
+    r.trades.forEach(t => {
+      if (t.openPos) return;
+      n++; sum += t.ret; if (t.ret > 0) wins++;
+    });
+  });
+  return { tr: n, wr: n ? wins / n : null, exp: n ? 100 * (1 + sum / n) : null };
+}
+
+async function scanOne(sym, bench5) {
+  const bars5raw = await rawBars(sym);
+  if (!bars5raw || bars5raw.length < 60) return null;
+  const divs = await rawAdj(sym);
+  const bars5 = MKT === 'TW' && divs.length ? applyAdjTW(bars5raw, divs).bars : bars5raw;
+  let exRaw = null;
+  if (MKT === 'TW') {
+    try { exRaw = await fetchExtras(sym, MAXY); } catch (e) { exRaw = null; }
+  }
+  const out = {};
+  for (const y of YEARS) {
+    const need = Math.round(y * 252) + 10;
+    const bars = bars5.slice(Math.max(0, bars5.length - need));
+    if (bars.length < 60) { out[y] = null; continue; }
+    const d0 = bars[0][0];
+    const bench = bench5 ? bench5.filter(r => r[0] >= d0) : null;
+    let ctx;
+    try { ctx = gMakeCtx(bars, bench, exRaw); } catch (e) { out[y] = null; continue; }
+    const R = runAll(ctx);
+    const base = gStockScore(R);
+    const m = mergedStats(R);
+    let pass = 0;
+    try {
+      const mc = await mcRun(ctx, R.rows, ITERS);
+      Object.values(mc || {}).forEach(v => { if (v && !isNA(v.qval) && v.qval <= 0.05) pass++; });
+    } catch (e) { pass = -1; }           // -1 = 鑑定失敗
+    out[y] = { s: sym, bars: ctx.n, asOf: ctx.dates[ctx.n - 1], ...base,
+               wr: m.wr, tr: m.tr, exp: m.exp, mcPass: pass };
+  }
+  return out;
+}
+export { scanOne, mergedStats };
+
+/* ---------- 主迴圈：可續跑 ---------- */
+/* 股票池與公司名稱都沿用舊的 rank_<市場>.js——那一份已經查過名字，這裡不必再去打 API */
+const NAMES = {};
+const poolOf = mk => {
+  const raw = readFileSync(path.join(OUT, `rank_${mk}.js`), 'utf8');
+  const rows = JSON.parse(raw.match(/=\s*(\{[\s\S]*\})\s*;?\s*$/)[1]).rows;
+  rows.forEach(r => { if (r.n) NAMES[r.s] = r.n; });
+  return rows.map(r => r.s);
+};
+
+async function main() {
+  const pool0 = poolOf(MKT);
+  const pool = LIMIT ? pool0.slice(0, LIMIT) : pool0;
+  const progFile = path.join(HERE, `.progress_${MKT}.json`);
+  let done = {};
+  if (existsSync(progFile)) { try { done = JSON.parse(readFileSync(progFile, 'utf8')); } catch (e) { } }
+
+  const [bs, be] = range(MAXY);
+  const bj = await fm({ dataset: MKDEF.ds, data_id: CFG.bench, start_date: bs, end_date: be }, 'px');
+  const bench5 = (bj.data || []).map(r => [r.date.replace(/-/g, ''), +r.open, +r.max, +r.min, +r.close, +r.Trading_Volume]);
+  console.log(`基準 ${CFG.bench}：${bench5.length} 根`);
+
+  const t0 = Date.now();
+  let ok = 0, fail = 0, skip = 0;
+  for (let i = 0; i < pool.length; i++) {
+    const sym = pool[i];
+    if (done[sym]) { skip++; continue; }
+    try {
+      const r = await scanOne(sym, bench5);
+      if (r) { done[sym] = r; ok++; } else { done[sym] = { err: 'no-data' }; fail++; }
+    } catch (e) {
+      done[sym] = { err: String(e.message || e).slice(0, 80) }; fail++;
+    }
+    writeFileSync(progFile, JSON.stringify(done));
+    const n = i + 1, el = (Date.now() - t0) / 1000;
+    const rate = (n - skip) > 0 ? el / (n - skip) : 0;
+    const eta = Math.round(rate * (pool.length - n) / 60);
+    process.stdout.write(`\r  ${n}/${pool.length}  成功${ok} 失敗${fail} 跳過${skip}  `
+      + `API ${calls} 快取${cacheHits}  剩約 ${eta} 分   `);
+  }
+  console.log('\n掃描完成，輸出檔案…');
+
+  for (const y of YEARS) {
+    const rows = [];
+    for (const sym of pool) {
+      const d = done[sym]; if (!d || d.err || !d[y]) continue;
+      const r = d[y];
+      rows.push({ s: r.s, n: NAMES[r.s] || '', bars: r.bars, asOf: r.asOf, good: r.good, played: r.played,
+        dist: r.dist, rtp: r.rtp, bh: r.bh, bhMdd: r.bhMdd, buy: r.buy, hold: r.hold,
+        best: r.best, wr: r.wr, tr: r.tr, exp: r.exp, mcPass: r.mcPass });
+    }
+    const payload = { market: MKT, years: y, extras: MKT === 'TW', iters: ITERS,
+      generatedAt: new Date().toISOString().slice(0, 16).replace('T', ' '),
+      pool: pool.length, failed: fail, rows };
+    const f = path.join(OUT, `rank_${MKT}_${y}y.js`);
+    writeFileSync(f, `window.QGAME_RANK=window.QGAME_RANK||{};window.QGAME_RANK["${MKT}_${y}"]=${JSON.stringify(payload)};`);
+    console.log(`  ${path.basename(f)}  ${rows.length} 檔  ${(readFileSync(f).length / 1024).toFixed(0)} KB`);
+  }
+  console.log(`\nAPI 實際呼叫 ${calls} 次，快取命中 ${cacheHits} 次，耗時 ${((Date.now() - t0) / 60000).toFixed(1)} 分`);
+}
+main().catch(e => { console.error('\n✗', e); process.exit(1); });

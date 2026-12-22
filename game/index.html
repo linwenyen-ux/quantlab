@@ -46,6 +46,7 @@ b.up, b.dn { font-weight: 700; }
 .card { border-radius: 12px; padding: 16px; margin-bottom: 14px; }
 .paper { background: var(--paper); color: var(--ink); border: 2px solid var(--gold2); box-shadow: 0 6px 18px rgba(0, 0, 0, .25); }
 .ctrl { background: rgba(0, 0, 0, .22); border: 1px solid rgba(232, 184, 74, .45); display: flex; flex-wrap: wrap; gap: 12px; align-items: flex-end; }
+[hidden] { display: none !important; }   /* .fld 的 display:flex 會蓋掉瀏覽器預設的 [hidden]，一定要補這一條 */
 .fld { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
 .fld.grow { flex: 1 1 140px; }
 .fld label { font-size: 12px; color: #f0d9a8; }
@@ -54,6 +55,7 @@ input:focus, select:focus, button:focus-visible { outline: 3px solid var(--gold)
 .seg { display: flex; border: 1px solid var(--gold2); border-radius: 8px; overflow: hidden; height: 44px; }
 .seg button { font: inherit; border: 0; padding: 0 16px; background: var(--paper2); color: var(--mut); cursor: pointer; }
 .seg button.on { background: var(--gold); color: var(--red2); font-weight: 700; }
+#modeSeg button { flex: 1 1 0; }
 
 .btn { font: inherit; font-weight: 700; height: 44px; padding: 0 16px; border-radius: 8px; border: 1px solid var(--gold2); background: var(--paper2); color: var(--red2); cursor: pointer; }
 .btn:hover { filter: brightness(1.05); }
@@ -188,7 +190,7 @@ td .mv { display: inline; margin-left: 4px; }
 .checks .ok .m { color: var(--up); } .checks .no .m { color: var(--mut); }
 .checks .no { color: var(--mut); }
 .checks .d { color: var(--mut); font-size: 13px; margin-left: auto; text-align: right; }
-.note { background: #fff7e0; border-left: 4px solid var(--gold2); padding: 6px 10px; margin: 8px 0; font-size: 13.5px; }
+.note { background: #fff7e0; color: var(--ink); border-left: 4px solid var(--gold2); padding: 6px 10px; margin: 8px 0; font-size: 13.5px; }
 .today { background: #fff; border: 1px solid var(--line); border-radius: 8px; padding: 8px 10px; margin: 8px 0; }
 .badge { display: inline-block; font-size: 12.5px; font-weight: 700; padding: 1px 8px; border-radius: 999px; border: 1px solid currentColor; }
 .badge.ok { color: var(--up); } .badge.warn { color: #8a6410; } .badge.bad { color: var(--dn); } .badge.na, .badge.wait { color: var(--mut); }
@@ -270,6 +272,29 @@ textarea:focus { outline: 3px solid var(--gold); outline-offset: 1px; }
 .prog i { display: block; height: 100%; background: var(--gold2); transition: width .2s; }
 .top5 { display: grid; gap: 10px; margin: 10px 0; }
 .rk { display: grid; grid-template-columns: 52px 1fr auto; gap: 12px; align-items: center; background: #fff; border: 1px solid var(--line); border-radius: 10px; padding: 10px 12px; }
+/* 手機上 7 欄塞不下。整列本來就可以點，所以把「求籤」那一欄收起來，少一欄就少 86px 要橫捲 */
+@media (max-width: 560px) {
+  .sk-tbl th:last-child, .sk-tbl td:last-child { display: none; }
+  .sk-tbl th, .sk-tbl td { padding-left: 5px; padding-right: 5px; }
+  /* 擠出空間讓「抱著不動」（對照組）跟勝率並排看得到，不必橫捲才發現。
+     要 table-layout:fixed 才吃得到欄寬——auto 版面會忽略儲存格的 width / max-width */
+  .sk-tbl { table-layout: fixed; }
+  .sk-tbl th:nth-child(1) { font-size: 0; }
+  .sk-tbl th:nth-child(1)::after { content: '#'; font-size: 12.5px; }
+  .sk-tbl th:nth-child(1), .sk-tbl td:nth-child(1) { width: 25px; }
+  .sk-tbl th:nth-child(2), .sk-tbl td:nth-child(2) { width: 69px; overflow: hidden; text-overflow: ellipsis; }
+  .sk-tbl th:nth-child(3), .sk-tbl td:nth-child(3) { width: 58px; }
+  .sk-tbl th:nth-child(4), .sk-tbl td:nth-child(4) { width: 62px; }
+  .sk-tbl th:nth-child(5), .sk-tbl td:nth-child(5) { width: 58px; }
+  .sk-tbl th:nth-child(6), .sk-tbl td:nth-child(6) { width: 38px; }
+  .sk-tbl th:nth-child(6) { font-size: 0; }
+  .sk-tbl th:nth-child(6)::after { content: '鑑定'; font-size: 12.5px; }
+}
+.sk-tbl td small { display: block; color: var(--mut); font-size: 12px; font-weight: 400; }
+.sk-tbl tbody tr { cursor: pointer; }
+.sk-tbl tbody tr:hover { background: var(--paper2); }
+.sk-tbl .sk-no { font: 700 18px/1 var(--serif); color: var(--mut); text-align: center; }
+.sk-tbl tbody tr:first-child .sk-no { color: var(--red2); }
 .rk-no { width: 44px; height: 44px; border-radius: 50%; background: var(--paper2); color: var(--mut); font: 700 22px/44px var(--serif); text-align: center; }
 .rk.r1 .rk-no { background: var(--gold); color: var(--red2); }
 .rk.r1 { border: 2px solid var(--gold2); }
@@ -336,6 +361,13 @@ textarea:focus { outline: 3px solid var(--gold); outline-offset: 1px; }
   </header>
 
   <section class="ctrl card">
+    <div class="fld" style="flex:1 1 100%">
+      <label>怎麼開始</label>
+      <div class="seg" id="modeSeg">
+        <button type="button" data-mode="one" class="on">指定一檔</button>
+        <button type="button" data-mode="shake">🎲 搖股票</button>
+      </div>
+    </div>
     <div class="fld">
       <label>市場</label>
       <div class="seg" id="mkSeg">
@@ -343,7 +375,7 @@ textarea:focus { outline: 3px solid var(--gold); outline-offset: 1px; }
         <button type="button" data-m="US">美股</button>
       </div>
     </div>
-    <div class="fld grow">
+    <div class="fld grow" id="fldSym">
       <label for="sym">股票代號</label>
       <input id="sym" spellcheck="false" autocomplete="off" inputmode="text">
     </div>
@@ -357,8 +389,12 @@ textarea:focus { outline: 3px solid var(--gold); outline-offset: 1px; }
       </select>
     </div>
     <button class="btn big" id="btnGo">🙏 誠心求籤</button>
+    <button class="btn big" id="btnShake" hidden>🎲 搖出前 10 名</button>
     <button class="btn link" id="btnDemo" type="button">沒網路？用示範資料</button>
   </section>
+
+  <!-- 搖股票結果 -->
+  <section class="card paper" id="shakeBox" hidden></section>
 
   <div class="status" id="status">先選市場、輸入股票代號，再按「誠心求籤」。</div>
 
@@ -4152,7 +4188,7 @@ function gRankHTML(rows, limit, move) {
 
 /* 目前這個市場的全池排行（排除資料過期的、套用排序與篩選）。排行本體與搜尋共用同一份結果 */
 function gRankRows() {
-  const D = (G_ALL.state[MK.key] === 'ok' && window.QGAME_RANK) ? window.QGAME_RANK[MK.key] : null;
+  const D = G_ALL.state[gRankKey(MK.key, gRankYears())] === 'ok' ? gRankPick(MK.key, gRankYears()) : null;
   if (!D) return null;
   return {
     D,
@@ -4265,23 +4301,39 @@ try {
   if (s && G_SORTS[s]) G_ALL.sort = s;
   G_ALL.onlyBuy = localStorage.getItem('qgame.rank.buy') === '1';
 } catch (e) { }
-function gLoadAll(mk) {
-  if (G_ALL.state[mk]) return;
-  if (window.QGAME_RANK && window.QGAME_RANK[mk]) { G_ALL.state[mk] = 'ok'; return; }
-  G_ALL.state[mk] = 'loading';
-  const sc = document.createElement('script');
-  sc.src = `rank_${mk}.js?d=${new Date().toISOString().slice(0, 10)}`;      // 一天換一次網址，避開離線快取裡的舊檔
-  sc.onload = () => { G_ALL.state[mk] = window.QGAME_RANK && window.QGAME_RANK[mk] ? 'ok' : 'none'; if (MK.key === mk) gRenderAll(); };
-  sc.onerror = () => { G_ALL.state[mk] = 'none'; if (MK.key === mk) gRenderAll(); };
-  document.head.appendChild(sc);
+/* 排行是一個市場一個期間一個檔案（rank_TW_2y.js…），只載正在看的那一份，不要一次載八個 */
+const gRankKey = (mk, y) => mk + '_' + y;
+function gRankYears() {
+  const v = +$g('#period').value;
+  return G_PARAM_YEARS.indexOf(v) >= 0 ? v : 2;
+}
+function gRankPick(mk, y) {
+  const R = window.QGAME_RANK || {};
+  return R[gRankKey(mk, y)] || (y === 2 ? R[mk] : null) || null;      // y=2 時相容舊版的單一檔案
+}
+function gLoadAll(mk, y) {
+  const k = gRankKey(mk, y);
+  if (G_ALL.state[k]) return;
+  if (gRankPick(mk, y)) { G_ALL.state[k] = 'ok'; return; }
+  G_ALL.state[k] = 'loading';
+  const d = new Date().toISOString().slice(0, 10);                   // 一天換一次網址，避開離線快取裡的舊檔
+  const done = () => { G_ALL.state[k] = gRankPick(mk, y) ? 'ok' : 'none'; if (MK.key === mk && gRankYears() === y) gRenderAll(); };
+  const get = (src, next) => {
+    const sc = document.createElement('script');
+    sc.src = src + '?d=' + d;
+    sc.onload = () => { if (gRankPick(mk, y) || !next) done(); else next(); };
+    sc.onerror = () => { if (next) next(); else done(); };
+    document.head.appendChild(sc);
+  };
+  get(`rank_${mk}_${y}y.js`, y === 2 ? () => get(`rank_${mk}.js`, null) : null);
 }
 function gRenderAll() {
-  const mk = MK.key, el = $g('#rankAll');
-  gLoadAll(mk);
-  const st = G_ALL.state[mk], D = st === 'ok' ? window.QGAME_RANK[mk] : null;
+  const mk = MK.key, y = gRankYears(), el = $g('#rankAll');
+  gLoadAll(mk, y);
+  const st = G_ALL.state[gRankKey(mk, y)], D = st === 'ok' ? gRankPick(mk, y) : null;
   if (!D) {
     el.innerHTML = `<h2>好籤榜｜整個股票池</h2>${st === 'loading' ? '<p class="dim"><span class="spin"></span>讀取中…</p>'
-      : `<p>還沒有${MK.label}的全池排行。</p><p class="dim">整個股票池太大，網頁沒辦法即時掃完，要在電腦上執行 <b>tools\\scan_pool.bat</b> 預先算好（做法見 README）。</p>`}`;
+      : `<p>還沒有${MK.label}近 ${y} 年的全池排行。</p><p class="dim">整個股票池太大，網頁沒辦法即時掃完，要在電腦上執行 <b>tools\\scan_pool.bat</b> 預先算好（做法見 README）。</p>`}`;
     return;
   }
   const R = gRankRows(), rows = R.rows, move = R.move;
@@ -4301,6 +4353,134 @@ function gRenderAll() {
   el.dataset.years = D.years;
 }
 
+/* ---------- 搖股票：從全池排行裡搖出「單筆交易勝率」最高的前 10 名 ----------
+   勝率用的是「合併勝率」：把這一檔全部 39 支策略的已結算交易併成一池來算，
+   不是單一策略的勝率。單一策略常常只出手 1～3 次，100% 勝率毫無意義
+   （實測 6672：勝率 100% 的六支策略最多只出手 3 次，最高報酬 +124.7%；
+   而勝率 0% 的「跳空缺口」報酬 +346.6%）。所以這裡一定要配門檻看，
+   而且每一列都把「抱著不動」擺在旁邊當對照組。 */
+const G_SHAKE = {
+  on: false,          // 目前是不是搖股票模式
+  n: 10,              // 搖幾檔
+  minTr: 20,          // 合併交易筆數門檻：低於這個數字的勝率不可信
+  minExp: 100,        // 期望值門檻（100 元 = 不賺不賠）
+  mc: true,           // 要不要只看「至少有一支策略通過真假鑑定」的
+  res: null,          // 上一次搖出來的結果
+  busy: false
+};
+try { G_SHAKE.mc = localStorage.getItem('qgame.shake.mc') !== '0'; } catch (e) { }
+
+function gShakeOk(x) {
+  return x && !isNA(x.wr) && x.wr != null && x.tr >= G_SHAKE.minTr
+    && x.exp != null && !isNA(x.exp) && x.exp > G_SHAKE.minExp;
+}
+/* 排名：合併勝率為主，平手再比期望值、交易筆數，最後用代號定序（同分時每次搖都一樣，不會亂跳） */
+function gShakeSort(rows) {
+  return rows.slice().sort((a, b) =>
+    (b.wr - a.wr) || (b.exp - a.exp) || (b.tr - a.tr) || (a.s < b.s ? -1 : a.s > b.s ? 1 : 0));
+}
+function gShakePick() {
+  const D = gRankPick(MK.key, gRankYears());
+  if (!D) return null;
+  const fresh = gSplitStale(D.rows).fresh;
+  const base = fresh.filter(gShakeOk);
+  let pool = G_SHAKE.mc ? base.filter(x => x.mcPass > 0) : base, relaxed = false;
+  /* 真假鑑定是最嚴的一關，試跑時整批都是 0 支通過。搖不滿 10 檔就自動放寬，並在畫面上講明白——
+     空榜對一個「搖」的動作是最差的結果，但放寬了不說會讓人以為這些都通過了鑑定。 */
+  if (G_SHAKE.mc && pool.length < G_SHAKE.n) { pool = base; relaxed = true; }
+  /* 舊版的 rank_<市場>.js 沒有勝率欄位，全部會被門檻擋掉。這要分清楚講，
+     不然畫面會說「沒有一檔達標」，但真正的原因是這一份排行根本沒算勝率 */
+  const noWr = fresh.length > 0 && fresh.every(x => x.wr == null || isNA(x.wr));
+  return { D, fresh: fresh.length, base: base.length, pool: pool.length, relaxed, noWr,
+    rows: gShakeSort(pool).slice(0, G_SHAKE.n) };
+}
+
+function gShakeHTML(R) {
+  const y = gRankYears();
+  if (!R) {
+    const st = G_ALL.state[gRankKey(MK.key, y)];
+    return `<h2>🎲 搖股票</h2>${st === 'loading'
+      ? `<p class="dim"><span class="spin"></span>正在翻開${MK.label}的排行…</p>`
+      : `<p>還沒有${MK.label}近 ${y} 年的全池排行，沒有東西可以搖。</p>
+         <p class="dim">排行要在電腦上先跑 <b>tools/scan_pool.mjs</b> 算好（做法見 README）。換個期間或市場試試。</p>`}`;
+  }
+  if (R.noWr) {
+    return `<h2>🎲 搖股票</h2>
+      <p class="note">${MK.label}近 ${y} 年用到的是<b>舊版排行檔</b>（rank_${MK.key}.js），裡面沒有勝率資料，所以搖不出名單。</p>
+      <p class="dim">要重新在電腦上跑 <b>tools/scan_pool.mjs --market ${MK.key}</b> 產出 rank_${MK.key}_${y}y.js 才有。</p>`;
+  }
+  if (!R.rows.length) {
+    return `<h2>🎲 搖股票</h2>
+      <p class="note">近 ${y} 年的 ${R.fresh} 檔裡，<b>沒有一檔</b>同時滿足「合併交易 ≥ ${G_SHAKE.minTr} 筆」和「期望值 &gt; ${G_SHAKE.minExp} 元」。</p>
+      <p class="dim">這不是壞事，是資料誠實的樣子：期間拉短時交易筆數本來就不夠。試試近 3 年或近 5 年。</p>`;
+  }
+  const row = (x, i) => `
+    <tr data-shake="${gEsc(x.s)}">
+      <td class="sk-no">${i + 1}</td>
+      <td>${gEsc(x.n && x.n !== x.s ? x.n : '')}<small>${gEsc(x.s)}</small></td>
+      <td><b>${(x.wr * 100).toFixed(1)}%</b><small>${x.tr} 筆</small></td>
+      <td class="${anCls(x.bh)}">${anPc(x.bh)}</td>
+      <td class="${anCls(x.exp - 100)}">${x.exp.toFixed(1)} 元</td>
+      <td>${x.mcPass > 0 ? `<b>${x.mcPass}</b> 支` : '<span class="dim">0 支</span>'}</td>
+      <td><button class="btn" type="button" data-shake="${gEsc(x.s)}">🎋 求籤</button></td>
+    </tr>`;
+  return `
+    <h2>🎲 搖股票　<small class="dim">${MK.label} · 近 ${y} 年 · 單筆交易勝率前 ${R.rows.length} 名</small></h2>
+    <p>從 <b>${R.fresh}</b> 檔裡挑出 <b>${R.base}</b> 檔「交易夠多（≥ ${G_SHAKE.minTr} 筆）且期望值為正」的，再照合併勝率排名。資料於 ${gEsc(R.D.generatedAt)} 預先算好。</p>
+    ${R.relaxed ? `<p class="note">⚠ <b>本次放寬了真假鑑定門檻。</b>只看「至少一支策略通過鑑定」的話不到 ${G_SHAKE.n} 檔，所以這一榜沒有卡這一關——最右欄 0 支的，代表它的策略成績和亂買沒有統計上的差別。</p>` : ''}
+    <div class="tblwrap"><table class="sk-tbl">
+      <thead><tr><th>名次</th><th>股票</th><th>合併勝率</th><th>抱著不動</th><th>期望值</th><th>通過鑑定</th><th></th></tr></thead>
+      <tbody>${R.rows.map(row).join('')}</tbody>
+    </table></div>
+    <p class="dim">點整列（或「求籤」）就會用目前的期間幫它跑一次完整的籤。</p>
+    <p class="dim"><b>合併勝率</b>是把這一檔全部 ${STRATS.length} 支策略的已結算交易併成一池算的，不是某一支策略的勝率；
+      <b>期望值</b>是每筆交易押 100 元平均拿回多少（100 元 = 不賺不賠）。
+      旁邊的<b>抱著不動</b>是對照組：勝率高不等於贏過抱著不動，請兩個一起看。</p>
+    <label class="chk"><input type="checkbox" id="skMc"${G_SHAKE.mc ? ' checked' : ''}>只搖「至少一支策略通過真假鑑定」的（搖不滿 ${G_SHAKE.n} 檔會自動放寬）</label>`;
+}
+
+function gShakeRender() {
+  const box = $g('#shakeBox');
+  box.hidden = !G_SHAKE.on;
+  if (!G_SHAKE.on) return;
+  if (G_SHAKE.busy) { box.innerHTML = '<h2>🎲 搖股票</h2><p class="dim"><span class="spin"></span>搖籤筒中…</p>'; return; }
+  box.innerHTML = G_SHAKE.res === null
+    ? `<h2>🎲 搖股票</h2><p>不用輸入代號。選好市場和期間，按下「搖出前 ${G_SHAKE.n} 名」，
+       從整個${MK.label}股票池裡搖出<b>單筆交易勝率</b>最高的 ${G_SHAKE.n} 檔。</p>`
+    : gShakeHTML(G_SHAKE.res);
+}
+
+async function gShake() {
+  if (G_SHAKE.busy) return;
+  const y = gRankYears();
+  gLoadAll(MK.key, y);
+  G_SHAKE.busy = true; G_SHAKE.res = null; gShakeRender();
+  /* 等排行檔載進來（最多 8 秒），順便讓籤筒晃一下 */
+  const t0 = Date.now();
+  while (!gRankPick(MK.key, y) && G_ALL.state[gRankKey(MK.key, y)] === 'loading' && Date.now() - t0 < 8000) await gWait(120);
+  if (!gNoMotion()) {
+    $g('#tubeWrap').className = 'tube-wrap shake';
+    await gWait(Math.max(0, 600 - (Date.now() - t0)));
+    $g('#tubeWrap').className = 'tube-wrap';
+  }
+  G_SHAKE.busy = false;
+  G_SHAKE.res = gShakePick();
+  gShakeRender();
+  const n = G_SHAKE.res && G_SHAKE.res.rows.length;
+  gStatus(n ? `🎲 搖出 ${n} 檔（${MK.label}，近 ${y} 年，依合併勝率）。點任何一列就幫它求籤。`
+            : `🎲 這個市場／期間搖不出東西，看下面的說明。`, !n);
+}
+
+function gShakeMode(on) {
+  G_SHAKE.on = !!on;
+  document.querySelectorAll('#modeSeg button').forEach(b => b.classList.toggle('on', (b.dataset.mode === 'shake') === G_SHAKE.on));
+  $g('#fldSym').hidden = G_SHAKE.on;
+  $g('#btnGo').hidden = G_SHAKE.on;
+  $g('#btnShake').hidden = !G_SHAKE.on;
+  gShakeRender();
+  if (G_SHAKE.on) gStatus(`🎲 搖股票模式：不用輸入代號，選好期間直接按「搖出前 ${G_SHAKE.n} 名」。`);
+}
+
 /* ---------- 啟動 ---------- */
 function gInit() {
   const P = gParseParams(location.search, Object.keys(MARKETS));
@@ -4316,8 +4496,32 @@ function gInit() {
     try { history.replaceState(null, '', location.href.split(/[?#]/)[0]); } catch (er) { }   // 網址裡上一檔的參數已經不對了
     try { const s = localStorage.getItem('qgame.sym.' + MK.key); if (s) $g('#sym').value = s; } catch (er) { }
     $g('#slip').innerHTML = `<h2>已切換到${MK.label}</h2><p>輸入${MK.label}代號（${gEsc(MK.hint)}），再按「誠心求籤」。</p>`;
+    if (G_SHAKE.res) { G_SHAKE.res = null; gShakeRender(); }
     gStatus(`已切換到${MK.label}。`);
     if (G.tab === 'rank') gRankOpen();
+  });
+  $g('#modeSeg').addEventListener('click', e => {
+    const b = e.target.closest('button'); if (!b) return;
+    gShakeMode(b.dataset.mode === 'shake');
+  });
+  $g('#btnShake').addEventListener('click', gShake);
+  /* 搖出來的任何一列都可以直接求籤：期間跟著當下選的，和榜上那一份是同一段 */
+  $g('#shakeBox').addEventListener('click', e => {
+    const b = e.target.closest('[data-shake]'); if (!b) return;
+    $g('#sym').value = b.dataset.shake;
+    window.scrollTo({ top: 0 });
+    gLoad('api');
+  });
+  $g('#shakeBox').addEventListener('change', e => {
+    if (e.target.id !== 'skMc') return;
+    G_SHAKE.mc = e.target.checked;
+    try { localStorage.setItem('qgame.shake.mc', G_SHAKE.mc ? '1' : '0'); } catch (er) { }
+    if (G_SHAKE.res) { G_SHAKE.res = gShakePick(); gShakeRender(); }
+  });
+  /* 換期間：排行與搖出來的榜都綁定期間，上一段的結果不能留在畫面上 */
+  $g('#period').addEventListener('change', () => {
+    if (G_SHAKE.res) { G_SHAKE.res = null; gShakeRender(); }
+    if (G.tab === 'rank') gRenderAll();
   });
   $g('#btnGo').addEventListener('click', () => gLoad('api'));
   $g('#btnDemo').addEventListener('click', () => gLoad('demo'));

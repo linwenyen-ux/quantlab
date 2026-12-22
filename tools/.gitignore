@@ -1,0 +1,4 @@
+.cache/
+.progress_*.json
+.token
+*.log
