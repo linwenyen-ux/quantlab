@@ -20,6 +20,7 @@ const arg = (k, d) => { const i = process.argv.indexOf('--' + k); return i > 0 ?
 const MKT = (arg('market', 'TW')).toUpperCase();
 const YEARS = (arg('years', '1,2,3,5')).split(',').map(Number);
 const LIMIT = +arg('limit', 0);
+const SYMS = (arg('syms', '') || '').split(',').map(x => x.trim()).filter(Boolean);   // 抽查用：只掃指定代號
 const ITERS = +arg('iters', 5000);
 const MAXY = Math.max(...YEARS);
 
@@ -138,18 +139,26 @@ function buildEx(raw, d0) {
     hasRev: revList.length > 0 };
 }
 
+/* 必須完全比照頁面的 fetchAdjEvents：
+     · f > 0 且 f <= 1.02（擋掉 after > before 的異常列）
+     · 同一天可能同時出現在兩個資料集，要用「日期+因子」去重
+   少了去重，同一次除權息會被 applyAdjTW 乘兩次、把過去價格壓太低，
+   抱著不動就會灌水——2454 近 3 年會從 +297.23% 變成 +344.93%。 */
 async function rawAdj(sym) {
   if (MKT !== 'TW') return [];
   const [s, e] = range(MAXY);
-  const out = [];
+  const ev = [];
   for (const ds of ['TaiwanStockDividendResult', 'TaiwanStockSplitPrice']) {
     const j = await fm({ dataset: ds, data_id: sym, start_date: s, end_date: e }, 'adj');
     (j.data || []).forEach(r => {
-      const b = +(r.before_price ?? r.before_price_), a = +(r.after_price ?? r.after_price_);
-      if (b > 0 && a > 0) out.push({ d: String(r.date).replace(/-/g, ''), f: a / b });
+      const b = +r.before_price, a = +r.after_price;
+      if (b > 0 && a > 0) ev.push({ d: String(r.date).replace(/-/g, ''), f: a / b });
     });
   }
-  return out.sort((x, y) => (x.d < y.d ? -1 : 1));
+  const seen = new Set();
+  return ev.filter(x => x.f > 0 && x.f <= 1.02)
+    .sort((x, y) => (x.d < y.d ? -1 : 1))
+    .filter(x => { const k = x.d + '|' + x.f.toFixed(6); if (seen.has(k)) return false; seen.add(k); return true; });
 }
 
 /* 合併勝率：把該檔全部策略的「已結算」交易併成一池 */
@@ -168,8 +177,7 @@ function mergedStats(R) {
 async function scanOne(sym, bench5) {
   const bars5raw = await rawBars(sym);
   if (!bars5raw || bars5raw.length < 60) return null;
-  const divs = await rawAdj(sym);
-  const bars5 = MKT === 'TW' && divs.length ? applyAdjTW(bars5raw, divs).bars : bars5raw;
+  const divsAll = await rawAdj(sym);
   const exAll = MKT === 'TW' ? await rawExtras(sym) : null;
   const out = {};
   for (const y of YEARS) {
@@ -177,8 +185,13 @@ async function scanOne(sym, bench5) {
        用 y*252+10 根切會多出一個月左右（2330 近 2 年：根數切 514 根從 2024-11-12 起，
        日期切 493 根從 2024-12-11 起），排行的數字就和使用者按下求籤算的對不起來。 */
     const d0s = range(y)[0], d0y = d0s.replace(/-/g, '');
-    const bars = bars5.filter(r => r[0] >= d0y);
-    if (bars.length < 60) { out[y] = null; continue; }
+    /* 還原權息一定要「先切再還原」。頁面是用 start_date 只抓這個期間的 K 棒和除權息事件，
+       再 applyAdjTW；先把 5 年還原完再切，還原的基準點不同，整條價格序列會偏掉——
+       2454 近 3 年：先切再還原的抱著不動是 +297.23%，先還原再切變成 +344.93%。 */
+    const barsRaw = bars5raw.filter(r => r[0] >= d0y);
+    if (barsRaw.length < 60) { out[y] = null; continue; }
+    const divs = divsAll.filter(d => d.d >= d0y);
+    const bars = (MKT === 'TW' && divs.length) ? applyAdjTW(barsRaw, divs).bars : barsRaw;
     const exRaw = exAll ? buildEx(exAll, d0s) : null;
     const d0 = bars[0][0];
     const bench = bench5 ? bench5.filter(r => r[0] >= d0) : null;
@@ -211,7 +224,7 @@ const poolOf = mk => {
 
 async function main() {
   const pool0 = poolOf(MKT);
-  const pool = LIMIT ? pool0.slice(0, LIMIT) : pool0;
+  const pool = SYMS.length ? SYMS : (LIMIT ? pool0.slice(0, LIMIT) : pool0);
   const progFile = path.join(HERE, `.progress_${MKT}.json`);
   let done = {};
   if (existsSync(progFile)) { try { done = JSON.parse(readFileSync(progFile, 'utf8')); } catch (e) { } }
