@@ -46,5 +46,22 @@ export function loadEngine(htmlPath = path.join(HERE, '..', 'game', 'index.html'
   vm.createContext(sandbox);
   vm.runInContext(core + bridge, sandbox, { filename: 'quantlab-core.js' });
   Object.assign(sandbox, sandbox.__X);     // 攤平到 sandbox 方便取用
+
+  /* 換市場一定要走這裡。頁面裡是 `let MK = MARKETS.TW`，頂層 let/const 不會掛到
+     globalThis，所以在外面寫 E.MK = ... 只是改沙箱上的同名屬性，引擎內部那個
+     MK 綁定完全沒動——美股第一次掃描就是這樣整批跑成 TW 設定、基準抓 0 根。
+     在同一個 context 裡再跑一段程式才改得到真正的綁定。 */
+  sandbox.setMarket = key => {
+    const out = vm.runInContext(`(() => {
+      const m = MARKETS[${JSON.stringify(key)}];
+      if (!m) throw new Error('沒有這個市場：' + ${JSON.stringify(key)});
+      MK = m;                                  // 和頁面的 gApplyMarket 一致
+      Object.assign(CFG, MK.cost);
+      CFG.bench = MK.bench;
+      return { key: MK.key, bench: CFG.bench, ds: MK.ds };
+    })()`, sandbox, { filename: 'set-market.js' });
+    Object.assign(sandbox, sandbox.__X, { MK: vm.runInContext('MK', sandbox) });
+    return out;
+  };
   return sandbox;
 }

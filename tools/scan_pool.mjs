@@ -29,9 +29,10 @@ try { TOKEN = readFileSync(path.join(HERE, '.token'), 'utf8').trim(); } catch (e
 
 const E = loadEngine();
 const { CFG, MARKETS, STRATS, isNA } = E;
+/* 一定要用 setMarket：直接寫 E.MK = ... 改不到引擎內部那個 let MK 綁定 */
+const applied = E.setMarket(MKT);
 const MKDEF = MARKETS[MKT];
-E.MK = MKDEF;                                  // 引擎內部用 MK 判斷市場
-Object.assign(globalThis, { MK: MKDEF });
+console.log(`市場 ${applied.key}｜基準 ${applied.bench}｜資料集 ${applied.ds}`);
 
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 const ymd = d => d.toISOString().slice(0, 10);
@@ -72,12 +73,24 @@ const range = yrs => {
   return [ymd(s), ymd(e)];
 };
 
+/* 和頁面 fetchBars 的對應方式必須一字不差，不然掃出來的排行跟使用者按下求籤算的不一樣。
+   欄位名稱走 MKDEF.f（台股 open/max/min/close，美股 Open/High/Low/Close）——
+   美股第一次掃描就是兩個分支都寫了台股欄位名，整池 546 檔算出來全是空的。
+   收盤 0 的那幾天要濾掉：冷門股沒成交時 FinMind 的收盤價是 0，留著會把指標打爛。 */
+function mapBars(rows) {
+  const F = MKDEF.f, useAdj = MKDEF.adj && CFG.adj;
+  const rnd = v => Math.round(v * 10000) / 10000;
+  return (rows || []).filter(d => +d[F.c] > 0).map(d => {
+    const c = +d[F.c];
+    const k = (useAdj && d.Adj_Close != null && c) ? (+d.Adj_Close / c) : 1;
+    return [d.date.replace(/-/g, ''), rnd(+d[F.o] * k), rnd(+d[F.h] * k),
+      rnd(+d[F.l] * k), rnd(useAdj && d.Adj_Close != null ? +d.Adj_Close : c), +d[F.v] || 0];
+  });
+}
 async function rawBars(sym) {
   const [s, e] = range(MAXY);
   const j = await fm({ dataset: MKDEF.ds, data_id: sym, start_date: s, end_date: e }, 'px');
-  const d = j.data || [];
-  if (MKT === 'TW') return d.map(r => [r.date.replace(/-/g, ''), +r.open, +r.max, +r.min, +r.close, +r.Trading_Volume]);
-  return d.map(r => [r.date.replace(/-/g, ''), +r.open, +r.max, +r.min, +r.close, +r.Trading_Volume]);
+  return mapBars(j.data);
 }
 
 console.log(`市場 ${MKT}｜期間 ${YEARS.join('/')} 年｜隨機檢定 ${ITERS} 次｜token ${TOKEN ? '有' : '無'}`);
@@ -166,8 +179,13 @@ async function main() {
 
   const [bs, be] = range(MAXY);
   const bj = await fm({ dataset: MKDEF.ds, data_id: CFG.bench, start_date: bs, end_date: be }, 'px');
-  const bench5 = (bj.data || []).map(r => [r.date.replace(/-/g, ''), +r.open, +r.max, +r.min, +r.close, +r.Trading_Volume]);
+  const bench5 = mapBars(bj.data);
   console.log(`基準 ${CFG.bench}：${bench5.length} 根`);
+  /* 基準抓不到就整批作廢：美股第一次掃描就是基準 0 根，546 檔全部算出 null 才發現 */
+  if (bench5.length < 100) {
+    console.error(`\n基準 ${CFG.bench} 只有 ${bench5.length} 根，不足以回測。先修好基準再掃，否則整批資料都是空的。`);
+    process.exit(1);
+  }
 
   const t0 = Date.now();
   let ok = 0, fail = 0, skip = 0;
@@ -177,6 +195,11 @@ async function main() {
     try {
       const r = await scanOne(sym, bench5);
       if (r) { done[sym] = r; ok++; } else { done[sym] = { err: 'no-data' }; fail++; }
+      /* 第一檔就沒有任何策略出手＝設定壞了，馬上停，不要把一整池算成空的 */
+      if (ok === 1 && r && !Object.values(r).some(v => v && v.played > 0)) {
+        console.error(`\n第一檔 ${sym} 的 ${STRATS.length} 支策略全部沒有出手，設定一定有問題。已停止。`);
+        process.exit(1);
+      }
     } catch (e) {
       done[sym] = { err: String(e.message || e).slice(0, 80) }; fail++;
     }
