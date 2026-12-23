@@ -388,6 +388,10 @@ textarea:focus { outline: 3px solid var(--gold); outline-offset: 1px; }
         <option value="5">近 5 年</option>
       </select>
     </div>
+    <div class="fld" id="fldSect" hidden>
+      <label for="sectSel">類別</label>
+      <select id="sectSel"><option value="">全部</option></select>
+    </div>
     <button class="btn big" id="btnGo">🙏 誠心求籤</button>
     <button class="btn big" id="btnShake" hidden>🎲 搖出前 10 名</button>
     <button class="btn link" id="btnDemo" type="button">沒網路？用示範資料</button>
@@ -4371,16 +4375,46 @@ function gRenderAll() {
    （實測 6672：勝率 100% 的六支策略最多只出手 3 次，最高報酬 +124.7%；
    而勝率 0% 的「跳空缺口」報酬 +346.6%）。所以這裡一定要配門檻看，
    而且每一列都把「抱著不動」擺在旁邊當對照組。 */
+/* 美股大類：FinMind 的 USStockInfo 只給 115 種 Subsector（細到 "Industrial
+   Machinery/Components"），沒有大類，所以這張對照表是自訂的、不是官方分類。
+   規則由上往下比對 Subsector 的小寫字串，命中關鍵字就歸到那一類，都沒中就是「其他」。
+   排行檔存的是原始 Subsector，所以要調整分類只要改這裡，不必重跑掃描。 */
+const G_SECT = [
+  ['ETF', ['etf']],
+  ['科技', ['semiconductor', 'software', 'computer', 'edp services', 'electronic components',
+            'telecommunications', 'internet', 'data processing', 'technology']],
+  ['金融', ['bank', 'insur', 'investment bankers', 'finance:', 'savings institutions']],
+  ['房地產', ['real estate']],
+  ['醫療生技', ['biotech', 'medical', 'pharmaceutical', 'health', 'hospital', 'clinical']],
+  ['工業', ['industrial', 'aerospace', 'engineering', 'construction', 'military', 'machinery',
+            'containers', 'transportation', 'trucking', 'railroads', 'marine', 'air freight']],
+  ['能源公用', ['oil', 'gas', 'utilities', 'power generation', 'coal', 'energy', 'pipeline']],
+  ['原物料', ['chemical', 'metal', 'mining', 'steel', 'paper', 'forest', 'precious', 'aluminum']],
+  ['民生消費', ['food', 'beverage', 'restaurant', 'retail', 'apparel', 'consumer', 'tobacco',
+                'household', 'department', 'auto', 'shoe', 'recreation', 'broadcasting',
+                'publishing', 'hotel', 'advertising']]
+];
+const G_SECT_OTHER = '其他';
+function gSectOf(x) {
+  const s = String(x && x.sub || '').toLowerCase();
+  if (!s) return G_SECT_OTHER;
+  for (const [name, keys] of G_SECT) if (keys.some(k => s.indexOf(k) >= 0)) return name;
+  return G_SECT_OTHER;
+}
+const gSectOn = () => MK.key === 'US';          // 台股的池 217/351 都是電子，分了也等於沒分
+
 const G_SHAKE = {
   on: false,          // 目前是不是搖股票模式
   n: 10,              // 搖幾檔
   minTr: 20,          // 合併交易筆數門檻：低於這個數字的勝率不可信
   minExp: 100,        // 期望值門檻（100 元 = 不賺不賠）
   mc: true,           // 要不要只看「至少有一支策略通過真假鑑定」的
+  sect: '',           // 類別（空字串＝全部）；只有美股有
   res: null,          // 上一次搖出來的結果
   busy: false
 };
 try { G_SHAKE.mc = localStorage.getItem('qgame.shake.mc') !== '0'; } catch (e) { }
+try { G_SHAKE.sect = localStorage.getItem('qgame.shake.sect') || ''; } catch (e) { }
 
 function gShakeOk(x) {
   return x && !isNA(x.wr) && x.wr != null && x.tr >= G_SHAKE.minTr
@@ -4394,7 +4428,10 @@ function gShakeSort(rows) {
 function gShakePick() {
   const D = gRankPick(MK.key, gRankYears());
   if (!D) return null;
-  const fresh = gSplitStale(D.rows).fresh;
+  let fresh = gSplitStale(D.rows).fresh;
+  const sectAll = fresh.length;
+  const sect = gSectOn() ? G_SHAKE.sect : '';
+  if (sect) fresh = fresh.filter(x => gSectOf(x) === sect);
   const base = fresh.filter(gShakeOk);
   let pool = G_SHAKE.mc ? base.filter(x => x.mcPass > 0) : base, relaxed = false;
   /* 真假鑑定是最嚴的一關，試跑時整批都是 0 支通過。搖不滿 10 檔就自動放寬，並在畫面上講明白——
@@ -4403,7 +4440,7 @@ function gShakePick() {
   /* 舊版的 rank_<市場>.js 沒有勝率欄位，全部會被門檻擋掉。這要分清楚講，
      不然畫面會說「沒有一檔達標」，但真正的原因是這一份排行根本沒算勝率 */
   const noWr = fresh.length > 0 && fresh.every(x => x.wr == null || isNA(x.wr));
-  return { D, fresh: fresh.length, base: base.length, pool: pool.length, relaxed, noWr,
+  return { D, fresh: fresh.length, sectAll, sect, base: base.length, pool: pool.length, relaxed, noWr,
     rows: gShakeSort(pool).slice(0, G_SHAKE.n) };
 }
 
@@ -4423,7 +4460,7 @@ function gShakeHTML(R) {
   }
   if (!R.rows.length) {
     return `<h2>🎲 搖股票</h2>
-      <p class="note">近 ${y} 年的 ${R.fresh} 檔裡，<b>沒有一檔</b>同時滿足「合併交易 ≥ ${G_SHAKE.minTr} 筆」和「期望值 &gt; ${G_SHAKE.minExp} 元」。</p>
+      <p class="note">${R.sect ? `<b>${gEsc(R.sect)}</b>類` : ''}近 ${y} 年的 ${R.fresh} 檔裡，<b>沒有一檔</b>同時滿足「合併交易 ≥ ${G_SHAKE.minTr} 筆」和「期望值 &gt; ${G_SHAKE.minExp} 元」。</p>
       <p class="dim">這不是壞事，是資料誠實的樣子：期間拉短時交易筆數本來就不夠。試試近 3 年或近 5 年。</p>`;
   }
   const row = (x, i) => `
@@ -4437,8 +4474,9 @@ function gShakeHTML(R) {
       <td><button class="btn" type="button" data-shake="${gEsc(x.s)}">🎋 求籤</button></td>
     </tr>`;
   return `
-    <h2>🎲 搖股票　<small class="dim">${MK.label} · 近 ${y} 年 · 單筆交易勝率前 ${R.rows.length} 名</small></h2>
-    <p>從 <b>${R.fresh}</b> 檔裡挑出 <b>${R.base}</b> 檔「交易夠多（≥ ${G_SHAKE.minTr} 筆）且期望值為正」的，再照合併勝率排名。資料於 ${gEsc(R.D.generatedAt)} 預先算好。</p>
+    <h2>🎲 搖股票　<small class="dim">${MK.label}${R.sect ? ' · ' + gEsc(R.sect) : ''} · 近 ${y} 年 · 單筆交易勝率前 ${R.rows.length} 名</small></h2>
+    <p>${R.sect ? `<b>${gEsc(R.sect)}</b>類共 <b>${R.fresh}</b> 檔（全市場 ${R.sectAll} 檔）` : `從 <b>${R.fresh}</b> 檔`}裡挑出 <b>${R.base}</b> 檔「交易夠多（≥ ${G_SHAKE.minTr} 筆）且期望值為正」的，再照合併勝率排名。資料於 ${gEsc(R.D.generatedAt)} 預先算好。</p>
+    ${R.rows.length < G_SHAKE.n ? `<p class="note">這一類只列得出 <b>${R.rows.length}</b> 檔，不是前 ${G_SHAKE.n} 名——${gEsc(R.sect || MK.label)}裡只有 ${R.base} 檔達標。沒有為了湊滿而放寬交易筆數或期望值的門檻。</p>` : ''}
     ${R.relaxed ? `<p class="note">⚠ <b>本次放寬了真假鑑定門檻。</b>只看「至少一支策略通過鑑定」的話不到 ${G_SHAKE.n} 檔，所以這一榜沒有卡這一關——最右欄 0 支的，代表它的策略成績和亂買沒有統計上的差別。</p>` : ''}
     <div class="tblwrap"><table class="sk-tbl">
       <thead><tr><th>名次</th><th>股票</th><th>合併勝率</th><th>抱著不動</th><th>期望值</th><th>通過鑑定</th><th></th></tr></thead>
@@ -4447,11 +4485,28 @@ function gShakeHTML(R) {
     <p class="dim">點整列（或「求籤」）就會用目前的期間幫它跑一次完整的籤。</p>
     <p class="dim"><b>合併勝率</b>是把這一檔全部 ${STRATS.length} 支策略的已結算交易併成一池算的，不是某一支策略的勝率；
       <b>期望值</b>是每筆交易押 100 元平均拿回多少（100 元 = 不賺不賠）。
-      旁邊的<b>抱著不動</b>是對照組：勝率高不等於贏過抱著不動，請兩個一起看。</p>
+      旁邊的<b>抱著不動</b>是對照組：勝率高不等於贏過抱著不動，請兩個一起看。${R.sect ? '<br><b>類別是自訂歸類</b>：FinMind 只提供 115 種細分類（如 Semiconductors、Major Banks），沒有大類，這裡的大類是依關鍵字歸的，不是官方分類。' : ''}</p>
     <label class="chk"><input type="checkbox" id="skMc"${G_SHAKE.mc ? ' checked' : ''}>只搖「至少一支策略通過真假鑑定」的（搖不滿 ${G_SHAKE.n} 檔會自動放寬）</label>`;
 }
 
+/* 類別選單：選項帶出該類「達標檔數」，一眼看得出哪一類搖得滿 10 檔。
+   要有排行資料才算得出來，所以每次重畫都重填一次。 */
+function gSectFill() {
+  const sel = $g('#sectSel'), box = $g('#fldSect');
+  box.hidden = !(G_SHAKE.on && gSectOn());
+  if (box.hidden) return;
+  const D = gRankPick(MK.key, gRankYears());
+  const cnt = {};
+  if (D) gSplitStale(D.rows).fresh.filter(gShakeOk).forEach(x => { const k = gSectOf(x); cnt[k] = (cnt[k] || 0) + 1; });
+  const names = G_SECT.map(r => r[0]).concat(G_SECT_OTHER).filter(n => !D || cnt[n]);
+  const tot = Object.values(cnt).reduce((a, b) => a + b, 0);
+  sel.innerHTML = `<option value="">全部${D ? `（${tot}）` : ''}</option>` +
+    names.map(n => `<option value="${gEsc(n)}"${n === G_SHAKE.sect ? ' selected' : ''}>${gEsc(n)}${D ? `（${cnt[n] || 0}）` : ''}</option>`).join('');
+  if (G_SHAKE.sect && !names.includes(G_SHAKE.sect)) { G_SHAKE.sect = ''; sel.value = ''; }
+}
+
 function gShakeRender() {
+  gSectFill();
   const box = $g('#shakeBox');
   box.hidden = !G_SHAKE.on;
   if (!G_SHAKE.on) return;
@@ -4487,6 +4542,7 @@ function gShakeMode(on) {
   G_SHAKE.on = !!on;
   document.querySelectorAll('#modeSeg button').forEach(b => b.classList.toggle('on', (b.dataset.mode === 'shake') === G_SHAKE.on));
   $g('#fldSym').hidden = G_SHAKE.on;
+  $g('#fldSect').hidden = !(G_SHAKE.on && gSectOn());
   $g('#btnGo').hidden = G_SHAKE.on;
   $g('#btnShake').hidden = !G_SHAKE.on;
   gShakeRender();
@@ -4508,7 +4564,9 @@ function gInit() {
     try { history.replaceState(null, '', location.href.split(/[?#]/)[0]); } catch (er) { }   // 網址裡上一檔的參數已經不對了
     try { const s = localStorage.getItem('qgame.sym.' + MK.key); if (s) $g('#sym').value = s; } catch (er) { }
     $g('#slip').innerHTML = `<h2>已切換到${MK.label}</h2><p>輸入${MK.label}代號（${gEsc(MK.hint)}），再按「誠心求籤」。</p>`;
-    if (G_SHAKE.res) { G_SHAKE.res = null; gShakeRender(); }
+    if (!gSectOn()) G_SHAKE.sect = '';          // 台股沒有類別選單，別讓上一個市場的選擇卡住
+    if (G_SHAKE.res) { G_SHAKE.res = null; }
+    gShakeRender();
     gStatus(`已切換到${MK.label}。`);
     if (G.tab === 'rank') gRankOpen();
   });
@@ -4517,6 +4575,12 @@ function gInit() {
     gShakeMode(b.dataset.mode === 'shake');
   });
   $g('#btnShake').addEventListener('click', gShake);
+  /* 換類別就重搖：榜是綁定類別的，留著上一類的名單會誤導 */
+  $g('#sectSel').addEventListener('change', e => {
+    G_SHAKE.sect = e.target.value;
+    try { localStorage.setItem('qgame.shake.sect', G_SHAKE.sect); } catch (er) { }
+    if (G_SHAKE.res) { G_SHAKE.res = gShakePick(); gShakeRender(); }
+  });
   /* 搖出來的任何一列都可以直接求籤：期間跟著當下選的，和榜上那一份是同一段 */
   $g('#shakeBox').addEventListener('click', e => {
     const b = e.target.closest('[data-shake]'); if (!b) return;
@@ -4532,7 +4596,8 @@ function gInit() {
   });
   /* 換期間：排行與搖出來的榜都綁定期間，上一段的結果不能留在畫面上 */
   $g('#period').addEventListener('change', () => {
-    if (G_SHAKE.res) { G_SHAKE.res = null; gShakeRender(); }
+    if (G_SHAKE.res) { G_SHAKE.res = null; }
+    gShakeRender();
     if (G.tab === 'rank') gRenderAll();
   });
   $g('#btnGo').addEventListener('click', () => gLoad('api'));
