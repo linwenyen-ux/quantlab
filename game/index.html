@@ -63,6 +63,18 @@ input:focus, select:focus, button:focus-visible { outline: 3px solid var(--gold)
 .btn.big { background: linear-gradient(#f4cf6c, #d9a22c); border-color: #8a6410; color: var(--red3); font-size: 17px; padding: 0 22px; box-shadow: 0 2px 0 #8a6410; }
 .btn.ghost { background: transparent; }
 .btn.link { background: none; border: 0; color: #f0d9a8; font-weight: 400; font-size: 13px; text-decoration: underline; padding: 0 4px; height: 44px; }
+/* 手機：控制卡原本佔掉 372px（375×812 的 46%），內容要捲到 y560 才開始。
+   把間距縮小、示範資料連結改成不佔整列高度，省下約 90px。 */
+@media (max-width: 560px) {
+  .ctrl { gap: 8px 10px; padding: 12px; }
+  .ctrl .btn.big { flex: 1 1 150px; padding: 0 12px; }   /* 讓「示範資料」擠得進同一列 */
+  .ctrl .btn.link { height: 44px; padding: 0; }
+  .fld label { font-size: 11.5px; }
+  #modeSeg button { padding: 0 8px; font-size: 14px; }
+  .seg button { white-space: nowrap; }   /* 壓窄之後「搖股票」會斷成兩行 */
+}
+details#myListBox > summary { cursor: pointer; font-size: 16px; padding: 2px 0; }
+details#myListBox[open] > summary { margin-bottom: 8px; }
 
 .status { font-size: 13.5px; color: #f6e3b5; margin: 0 2px 12px; min-height: 22px; }
 .status.err { background: #fff1ee; color: #7a1a12; border: 1px solid var(--up); border-radius: 8px; padding: 10px 12px; }
@@ -282,7 +294,9 @@ textarea:focus { outline: 3px solid var(--gold); outline-offset: 1px; }
   .sk-tbl th:nth-child(1) { font-size: 0; }
   .sk-tbl th:nth-child(1)::after { content: '#'; font-size: 12.5px; }
   .sk-tbl th:nth-child(1), .sk-tbl td:nth-child(1) { width: 25px; }
-  .sk-tbl th:nth-child(2), .sk-tbl td:nth-child(2) { width: 69px; overflow: hidden; text-overflow: ellipsis; }
+  /* 公司名稱讓它換行，不要截掉：美股有 Marriott International 這種長名字，
+     截成「Marriott Inter…」不如折兩行，列高多一點點但資訊完整 */
+  .sk-tbl th:nth-child(2), .sk-tbl td:nth-child(2) { width: 69px; white-space: normal; word-break: break-word; }
   .sk-tbl th:nth-child(3), .sk-tbl td:nth-child(3) { width: 58px; }
   .sk-tbl th:nth-child(4), .sk-tbl td:nth-child(4) { width: 62px; }
   .sk-tbl th:nth-child(5), .sk-tbl td:nth-child(5) { width: 58px; }
@@ -335,7 +349,7 @@ textarea:focus { outline: 3px solid var(--gold); outline-offset: 1px; }
   .bookcell b { font-size: 19px; }
   .rk { grid-template-columns: 44px 1fr; }
   .rk .btn { grid-column: 1 / -1; }
-  .ctrl .btn.big { flex: 1 1 100%; }
+  .ctrl .btn.big { flex: 1 1 150px; }   /* 原本是 100%，會把「示範資料」擠到下一列 */
   .slot-num { font-size: 44px; }
   .checks li { flex-wrap: wrap; }
   .checks .d { margin-left: 28px; text-align: left; flex: 1 1 100%; }
@@ -361,7 +375,7 @@ textarea:focus { outline: 3px solid var(--gold); outline-offset: 1px; }
   </header>
 
   <section class="ctrl card">
-    <div class="fld" style="flex:1 1 100%">
+    <div class="fld">
       <label>怎麼開始</label>
       <div class="seg" id="modeSeg">
         <button type="button" data-mode="one" class="on">指定一檔</button>
@@ -375,10 +389,6 @@ textarea:focus { outline: 3px solid var(--gold); outline-offset: 1px; }
         <button type="button" data-m="US">美股</button>
       </div>
     </div>
-    <div class="fld grow" id="fldSym">
-      <label for="sym">股票代號</label>
-      <input id="sym" spellcheck="false" autocomplete="off" inputmode="text">
-    </div>
     <div class="fld">
       <label for="period">看多久</label>
       <select id="period">
@@ -387,6 +397,10 @@ textarea:focus { outline: 3px solid var(--gold); outline-offset: 1px; }
         <option value="3">近 3 年</option>
         <option value="5">近 5 年</option>
       </select>
+    </div>
+    <div class="fld grow" id="fldSym">
+      <label for="sym">股票代號</label>
+      <input id="sym" spellcheck="false" autocomplete="off" inputmode="text">
     </div>
     <div class="fld" id="fldSect" hidden>
       <label for="sectSel">類別</label>
@@ -487,8 +501,10 @@ textarea:focus { outline: 3px solid var(--gold); outline-offset: 1px; }
 
   <!-- ================= 好籤榜 ================= -->
   <main id="pRank" hidden>
+    <section class="card paper" id="rankAll"></section>
     <section class="card paper">
-      <h2>好籤榜｜我的清單</h2>
+      <details id="myListBox">
+      <summary><b>好籤榜｜我的清單</b>　<span class="dim">自己貼一份清單即時掃描</span></summary>
       <p>貼上股票代號，每一檔都跑完全部策略，找出「好籤最多」的前 5 名。</p>
       <label for="poolIn"><b>股票清單</b> <span class="dim">用逗號或空白分隔，最多 <span id="poolMax"></span> 檔</span></label>
       <textarea id="poolIn" rows="3" spellcheck="false" autocomplete="off"></textarea>
@@ -499,9 +515,9 @@ textarea:focus { outline: 3px solid var(--gold); outline-offset: 1px; }
       </div>
       <p class="dim" id="poolNote"></p>
       <div id="scanProg"></div>
+      </details>
     </section>
     <div id="rankLive"></div>
-    <section class="card paper" id="rankAll"></section>
     <section class="card paper">
       <h2>排名怎麼算</h2>
       <ol class="rules">
@@ -3085,7 +3101,7 @@ const G_GRADES = [
 ];
 const G_MIN_TRADES = 5;          // 出手不到這個次數，籤等最高只到中籤
 
-/* 五項檢查：每項都是「策略 vs 抱著不動」或「策略自己」的是非題，過幾項決定籤等 */
+/* 每項都是「策略 vs 抱著不動」或「策略自己」的是非題，過幾項決定籤等 */
 /* 評分條件（v2）。原本有第五項「中途跌得比較淺」（比最大回撤），已拿掉：
    實測 60 檔台股近 2 年、1724 支有出手的策略，它的通過率是 90.6%——幾乎白送。
    原因很物理：這些策略只有 26～34% 的時間在市場裡，沒進場的日子當然不會回撤，
@@ -3685,7 +3701,7 @@ function gSlipHTML(x) {
       <div class="stat"><div class="k">整段期間</div><div class="v ${anCls(r.tot)}">${anPc(r.tot)}</div><div class="f">抱著不動 ${anPc(bh.tot)}</div></div>
       <div class="stat"><div class="k">中途最慘</div><div class="v ${anCls(r.mdd)}">${anPc(r.mdd)}</div><div class="f">抱著不動 ${anPc(bh.mdd)}</div></div>
     </div>
-    <b>五項檢查（過 ${g.score} 項）</b>
+    <b>${g.checks.length} 項檢查（過 ${g.score} 項）</b>
     <ul class="checks">${g.checks.map(c => `<li class="${c.ok ? 'ok' : 'no'}"><span class="m">${c.ok ? '✔' : '✘'}</span><span>${gEsc(c.label)}</span><span class="d">${gEsc(c.detail)}</span></li>`).join('')}</ul>
     ${g.cap ? `<div class="note">${gEsc(g.cap)}。</div>` : ''}
     ${gTodayHTML(r)}
