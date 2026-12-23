@@ -3082,25 +3082,36 @@ const G_GRADES = [
 const G_MIN_TRADES = 5;          // 出手不到這個次數，籤等最高只到中籤
 
 /* 五項檢查：每項都是「策略 vs 抱著不動」或「策略自己」的是非題，過幾項決定籤等 */
+/* 評分條件（v2）。原本有第五項「中途跌得比較淺」（比最大回撤），已拿掉：
+   實測 60 檔台股近 2 年、1724 支有出手的策略，它的通過率是 90.6%——幾乎白送。
+   原因很物理：這些策略只有 26～34% 的時間在市場裡，沒進場的日子當然不會回撤，
+   它量到的是「進場次數少」而不是「風險控制好」，等於替每支策略固定加一分。
+   相對地「贏過抱著不動」只有 39.0% 通過，那才是真正有鑑別力的一項。 */
+const G_RULE = 2;                                   // 評分規則版本，收集簿用它標示舊籤
 function gChecks(r, bh) {
   return [
     { k: 'profit', ok: r.tot > 0, label: '這段期間有賺錢', detail: `總報酬 ${anPc(r.tot)}` },
     { k: 'beat', ok: r.tot > bh.tot, label: '贏過抱著不動', detail: `策略 ${anPc(r.tot)}，抱著不動 ${anPc(bh.tot)}` },
-    { k: 'dd', ok: Math.abs(r.mdd) < Math.abs(bh.mdd), label: '中途跌得比較淺', detail: `最慘 ${anPc(r.mdd)}，抱著不動 ${anPc(bh.mdd)}` },
     { k: 'oos', ok: !isNA(r.oos) && r.oos > 0, label: `最近 ${CFG.oos}% 的日子仍有效`,
       detail: isNA(r.oos) ? '這段日子沒有出手，無法判斷' : `樣本外夏普 ${anNf(r.oos)}` },
     { k: 'n', ok: r.nT >= G_MIN_TRADES, label: `出手次數夠（至少 ${G_MIN_TRADES} 次）`, detail: `出手 ${r.nT} 次` }
   ];
 }
 
-/* 過 5 項上上、4 項上、3 項中、2 項下、其餘下下；賠錢最高下籤、出手太少最高中籤。
+/* 過 4 項上上、3 項上、2 項中、1 項下、0 項下下。
+   三道封頂（由寬到嚴，最嚴的那一個會留在 cap 上）：
+     · 贏不過抱著不動 → 最高中籤。一支連「長抱著什麼都不做」都打不贏的策略，
+       不該掛上籤——實測 60 檔台股裡有 61% 的策略贏不過，上籤數會從 243 降到 129。
+     · 出手不到 G_MIN_TRADES 次 → 最高中籤（樣本太少）
+     · 這段期間沒賺錢 → 最高下籤
    沒有任何已結算交易（沒出手或資料不足）回傳 null ＝ 無字籤，不參與抽籤。 */
 function gGrade(r, bh) {
   if (!(r.nT >= 1)) return null;
   const checks = gChecks(r, bh);
   const score = checks.filter(c => c.ok).length;
-  let lv = score >= 5 ? 4 : score === 4 ? 3 : score === 3 ? 2 : score === 2 ? 1 : 0;
+  let lv = score >= 4 ? 4 : score === 3 ? 3 : score === 2 ? 2 : score === 1 ? 1 : 0;
   let cap = '';
+  if (!(r.tot > bh.tot) && lv > 2) { lv = 2; cap = `贏不過抱著不動（策略 ${anPc(r.tot)}，抱著不動 ${anPc(bh.tot)}），籤等最高只到中籤`; }
   if (r.nT < G_MIN_TRADES && lv > 2) { lv = 2; cap = `出手不到 ${G_MIN_TRADES} 次，樣本太少，籤等最高只到中籤`; }
   if (!(r.tot > 0) && lv > 1) { lv = 1; cap = '這段期間沒賺錢，籤等最高只到下籤'; }
   return { lv, name: G_GRADES[lv].name, verse: G_GRADES[lv].verse, score, checks, cap };
@@ -3256,8 +3267,7 @@ function gStockScore(R) {
     buy: o.actGood.買進, hold: o.actGood.持有中,
     best: best ? { name: best.r.name, lv: best.g.lv, rtp: best.spec.rtp, tot: best.r.tot } : null
   };
-}
-/* 排行可以換一種排法；不管哪一種，最後都用代號當決勝，結果才固定可重現。
+}/* 排行可以換一種排法；不管哪一種，最後都用代號當決勝，結果才固定可重現。
    預設 good：好籤多的在前，同數比平均回報率。 */
 const G_RTP = x => isNA(x.rtp) ? -1e9 : x.rtp;
 const G_SORTS = {
@@ -3369,6 +3379,7 @@ function gBookAdd(items, it) {
   list.forEach(x => { if (x.k === k) { if (!prev) prev = x; } else rest.push(x); });
   const row = {
     k, mk: it.mk, s: it.s, n: it.n || it.s, no: it.no, sn: it.sn || '', lv: it.lv,
+    v: G_RULE,                                       // 評分規則版本：舊籤沒有這個欄位，顯示時會標示
     t: it.t, first: prev && prev.first ? prev.first : it.t, c: (prev && prev.c > 0 ? prev.c : 0) + 1
   };
   return [row].concat(rest).slice(0, G_BOOK_MAX);          // 最新的排前面，滿了就擠掉最舊的
@@ -3841,12 +3852,13 @@ function gRenderBook() {
         <small>${st.dist[lv] ? '支' : '還沒收到'}</small>
       </div>`).join('')}</div>
     <p class="dim scrollhint">表格可以左右滑動。點任何一列，可以重新求一次那一檔的那支籤。</p>
+    ${rows.some(x => x.v !== G_RULE) ? '<p class="note">標著<b>舊規則</b>的籤是用舊的評分算的（當時有一項「中途跌得比較淺」，90.6% 的策略都會過，等於白送一分；而「贏過抱著不動」沒有封頂效果）。點那一列重抽，就會換成新規則。</p>' : ''}
     <div class="tblwrap"><table>
       <thead><tr><th>最近抽到</th><th>股票</th><th>籤號</th><th>籤等</th><th>策略</th><th>市場</th><th>抽到</th></tr></thead>
       <tbody>${rows.map(x => `
         <tr data-book="${gEsc(x.k)}"><td class="dim">${gBookTime(x.t)}</td>
           <td>${gEsc(x.n && x.n !== x.s ? x.n : x.s)}<small class="dim"> ${gEsc(x.s)}</small></td>
-          <td>第 ${x.no} 籤</td><td><span class="grade sm g${x.lv}">${names[x.lv] || '—'}</span></td>
+          <td>第 ${x.no} 籤</td><td><span class="grade sm g${x.lv}">${names[x.lv] || '—'}</span>${x.v === G_RULE ? '' : '<small class="dim" title="評分規則已更新：拿掉了幾乎白送的「中途跌得比較淺」，並把「贏過抱著不動」改成封頂條件。重抽一次就會用新規則。">舊規則</small>'}</td>
           <td>${gEsc(x.sn)}</td><td>${MARKETS[x.mk] ? MARKETS[x.mk].label : gEsc(x.mk)}</td><td>${x.c} 次</td></tr>`).join('')}
       </tbody></table></div>
     ${items.length > rows.length ? `<p class="dim">只列最近 ${rows.length} 筆，收集簿裡共 ${items.length} 支（最多留 ${G_BOOK_MAX} 支，滿了會擠掉最舊的）。</p>` : ''}
